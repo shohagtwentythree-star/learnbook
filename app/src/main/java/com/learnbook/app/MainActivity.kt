@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,6 +53,7 @@ fun LearnbookApp(dao: LearnbookDao) {
     val lessons by dao.lessons().collectAsStateWithLifecycle(emptyList())
     val questions by dao.questions().collectAsStateWithLifecycle(emptyList())
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     var page by remember { mutableStateOf("Home") }
     var selectedSubject by remember { mutableStateOf(0L) }
@@ -80,13 +82,13 @@ fun LearnbookApp(dao: LearnbookDao) {
             root.put("modules", JSONArray(modules.map { JSONObject().put("id",it.id).put("subjectId",it.subjectId).put("title",it.title).put("description",it.description).put("position",it.position) }))
             root.put("lessons", JSONArray(lessons.map { JSONObject().put("id",it.id).put("moduleId",it.moduleId).put("title",it.title).put("content",it.content).put("personalNotes",it.personalNotes).put("completed",it.completed).put("bookmarked",it.bookmarked).put("lastPosition",it.lastPosition).put("attachments",it.attachments).put("reviewAt",it.reviewAt).put("updatedAt",it.updatedAt).put("position",it.position) }))
             root.put("questions", JSONArray(questions.map { JSONObject().put("id",it.id).put("lessonId",it.lessonId).put("question",it.question).put("answer",it.answer) }))
-            contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(root.toString(2)) }
+            context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(root.toString(2)) }
         }
     }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) scope.launch {
             try {
-                contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
                     val root = JSONObject(reader.readText())
                     require(root.optString("format") == "learnbook-backup") { "This is not a LEARNBOOK backup." }
                     dao.clearQuestions(); dao.clearLessons(); dao.clearModules(); dao.clearSubjects()
@@ -182,7 +184,13 @@ fun LearnbookApp(dao: LearnbookDao) {
                         onEdit={page="Editor"},
                         onToggleBookmark={ l -> scope.launch { dao.updateLesson(l.copy(bookmarked=!l.bookmarked,updatedAt=System.currentTimeMillis())) } },
                         onToggleComplete={ l -> scope.launch { dao.updateLesson(l.copy(completed=!l.completed,updatedAt=System.currentTimeMillis())) } },
-                        onNotes={ l -> scope.launch { dao.updateLesson(l.copy(personalNotes=it,updatedAt=System.currentTimeMillis())) } },
+                        onNotes={ note ->
+                            currentLesson?.let { lesson ->
+                                scope.launch {
+                                    dao.updateLesson(lesson.copy(personalNotes=note, updatedAt=System.currentTimeMillis()))
+                                }
+                            }
+                        },
                         onProgress={ l,p -> scope.launch { dao.updateLesson(l.copy(lastPosition=p,updatedAt=System.currentTimeMillis())) } },
                         questions=questions.filter{it.lessonId==selectedLesson},
                         question=quizQuestion, answer=quizAnswer,
@@ -375,7 +383,7 @@ fun ReaderScreen(lesson:Lesson?,tab:String,onBack:()->Unit,onTab:(String)->Unit,
         "Read" -> {
             Text("LESSON CONTENT · Markdown-friendly",fontSize=10.sp,color=Purple,fontWeight=FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom=16.dp)) {
+            Column(Modifier.fillMaxWidth().heightIn(min=200.dp, max=500.dp).verticalScroll(rememberScrollState()).padding(bottom=16.dp)) {
                 Text(localContent.ifBlank{"No lesson content yet. Tap the edit icon to start writing your lesson."},color=White,fontSize=16.sp,lineHeight=26.sp)
                 Spacer(Modifier.height(24.dp))
                 Text("Reading position: ${lesson.lastPosition}",color=Muted,fontSize=11.sp)
@@ -384,11 +392,11 @@ fun ReaderScreen(lesson:Lesson?,tab:String,onBack:()->Unit,onTab:(String)->Unit,
         }
         "Notes" -> {
             Text("PERSONAL NOTES",fontSize=10.sp,color=Purple,fontWeight=FontWeight.Bold)
-            OutlinedTextField(notes,{notes=it;onNotes(it)},Modifier.fillMaxSize().weight(1f),placeholder={Text("Write your own explanations, examples and questions…")})
+            OutlinedTextField(notes,{notes=it;onNotes(it)},Modifier.fillMaxWidth().heightIn(min=180.dp, max=400.dp),placeholder={Text("Write your own explanations, examples and questions…")})
         }
         "Quiz" -> {
             Text("YOUR REVISION QUESTIONS",fontSize=10.sp,color=Purple,fontWeight=FontWeight.Bold)
-            LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)){items(questions){q->Card(colors=CardDefaults.cardColors(containerColor=Panel)){Column(Modifier.padding(12.dp)){Text(q.question,color=White,fontWeight=FontWeight.Bold);Text("Answer: ${q.answer}",color=Muted,fontSize=13.sp)}}}}
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max=280.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){items(questions){q->Card(colors=CardDefaults.cardColors(containerColor=Panel)){Column(Modifier.padding(12.dp)){Text(q.question,color=White,fontWeight=FontWeight.Bold);Text("Answer: ${q.answer}",color=Muted,fontSize=13.sp)}}}}
             OutlinedTextField(question,onQuestionChange,label={Text("Question")},modifier=Modifier.fillMaxWidth())
             OutlinedTextField(answer,onAnswerChange,label={Text("Answer")},modifier=Modifier.fillMaxWidth())
             Button(onClick={onAddQuestion(lesson)},colors=ButtonDefaults.buttonColors(containerColor=Purple,contentColor=Bg),modifier=Modifier.fillMaxWidth()){Text("Add revision question")}
@@ -414,7 +422,7 @@ fun EditorScreen(lesson:Lesson?,onBack:()->Unit,onSave:(Lesson,String,String,Str
             AssistChip(onClick={content += if(content.isBlank()) "$token " else "\n$token "},label={Text(token,fontSize=10.sp)},colors=AssistChipDefaults.assistChipColors(containerColor=Panel, labelColor=Purple))
         }
     }
-    OutlinedTextField(content,{content=it},Modifier.weight(1f).fillMaxWidth(),label={Text("Lesson content")},placeholder={Text("Write your complete lesson here…")},minLines=10)
+    OutlinedTextField(content,{content=it},Modifier.fillMaxWidth().heightIn(min=250.dp, max=500.dp),label={Text("Lesson content")},placeholder={Text("Write your complete lesson here…")},minLines=10)
     Spacer(Modifier.height(10.dp))
     OutlinedTextField(notes,{notes=it},Modifier.fillMaxWidth(),label={Text("Personal notes")},minLines=2)
     Spacer(Modifier.height(12.dp))
